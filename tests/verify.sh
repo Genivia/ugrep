@@ -269,6 +269,19 @@ $UG --range=1,1   Hello $FILES \
     | $DIFF out/Hello_Hello--range.out \
     || ERR "--range=1,1 Hello $FILES"
 
+printf .
+$UG -q -v Hello Hello.java \
+    || ERR "-q -v Hello Hello.java"
+printf .
+$UG -q -v Hello Hello.txt \
+    && ERR "-q -v Hello Hello.txt"
+printf .
+$UG -q -v World Hello.txt \
+    || ERR "-q -v World Hello.txt"
+printf .
+$UG -v Hello Hello.java > /dev/null \
+    || ERR "-v Hello Hello.java > /dev/null"
+
 for PAT in '' 'Hello' '\w+[\n\h]+\S+' '\S\n\S' 'nomatch' ; do
   FN=`echo "Hello_$PAT" | tr -Cd '[:alnum:]_'`
   for OUT in '' '-I' '-W' '-X' ; do

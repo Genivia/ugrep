@@ -10638,36 +10638,92 @@ void Grep::search(const char *pathname, uint16_t cost)
         // --format with open/close or --max-files: we must out.acquire() lock before Stats::found_part()
         bool acquire = (flag_format != NULL && (flag_format_open != NULL || flag_format_close != NULL)) || (!flag_quiet && flag_max_files > 0);
 
-        // skip accurate line number counting, only count matching lines
-        if (!flag_multiline && flag_max_line == 0 && flag_stats == NULL)
-          matcher->lineno_skip(true);
-
-        while (matcher->find())
+        if (flag_quiet && flag_invert_match)
         {
-          size_t current_lineno = matcher->lineno();
+          // -q with -v: count non-matching lines, until one or --min-count lines are found
+          size_t min_count = flag_min_count > 0 ? flag_min_count : 1;
 
-          // --range: max line exceeded?
-          if (flag_max_line > 0 && current_lineno > flag_max_line)
-            break;
-
-          if (matchers != NULL)
+          while (matcher->find())
           {
-            const char *eol = matcher->eol(true); // warning: call eol() before bol() and end()
-            const char *bol = matcher->bol();
+            size_t current_lineno = matcher->lineno();
 
-            // check CNF AND/OR/NOT matching
-            if (!cnf_matching(bol, eol, acquire) || out.holding())
-              continue;
+            if (lineno != current_lineno)
+            {
+              // --range: max line exceeded?
+              if (flag_max_line > 0 && current_lineno > flag_max_line)
+                break;
+
+              if (matchers != NULL)
+              {
+                const char *eol = matcher->eol(true); // warning: call eol() before bol() and end()
+                const char *bol = matcher->bol();
+
+                // check CNF AND/OR/NOT matching
+                if (!cnf_matching(bol, eol, acquire))
+                  continue;
+              }
+
+              // the lines after the last matching line and before this line do not match
+              matches += current_lineno - lineno - 1;
+
+              if (matches >= min_count)
+                break;
+            }
+
+            lineno = current_lineno + matcher->lines() - 1;
           }
 
-          if (flag_min_count == 0 || flag_ungroup || flag_only_matching || lineno != current_lineno)
-            ++matches;
+          if (matches < min_count)
+          {
+            // the lines after the last matching line do not match, up to the last line or the --range max line
+            size_t last_lineno = flag_max_line;
 
-          // --min-count: require at least min-count matches, otherwise stop searching
-          if (flag_min_count == 0 || matches >= flag_min_count)
-            break;
+            if (matcher->hit_end())
+            {
+              // after() also counts the last line when it does not end with a \n
+              (void)matcher->after();
 
-          lineno = current_lineno;
+              if (flag_max_line == 0 || matcher->lineno() <= flag_max_line)
+                last_lineno = matcher->lineno() - 1;
+            }
+
+            if (last_lineno > lineno)
+              matches += last_lineno - lineno;
+          }
+        }
+        else
+        {
+          // skip accurate line number counting, only count matching lines
+          if (!flag_multiline && flag_max_line == 0 && flag_stats == NULL)
+            matcher->lineno_skip(true);
+
+          while (matcher->find())
+          {
+            size_t current_lineno = matcher->lineno();
+
+            // --range: max line exceeded?
+            if (flag_max_line > 0 && current_lineno > flag_max_line)
+              break;
+
+            if (matchers != NULL)
+            {
+              const char *eol = matcher->eol(true); // warning: call eol() before bol() and end()
+              const char *bol = matcher->bol();
+
+              // check CNF AND/OR/NOT matching
+              if (!cnf_matching(bol, eol, acquire) || out.holding())
+                continue;
+            }
+
+            if (flag_min_count == 0 || flag_ungroup || flag_only_matching || lineno != current_lineno)
+              ++matches;
+
+            // --min-count: require at least min-count matches, otherwise stop searching
+            if (flag_min_count == 0 || matches >= flag_min_count)
+              break;
+
+            lineno = current_lineno;
+          }
         }
 
         // --min-count: require at least min-count matches
@@ -10683,8 +10739,8 @@ void Grep::search(const char *pathname, uint16_t cost)
           matches = 1;
         }
 
-        // -v: invert
-        if (flag_invert_match)
+        // -L or -lv: invert, -qv counted the non-matching lines above
+        if (flag_invert_match && !flag_quiet)
           matches = (matches == 0);
 
         if (matches > 0)
